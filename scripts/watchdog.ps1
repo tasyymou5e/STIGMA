@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     STIGMA Engine stack watchdog — runs in background, heals 502s and crashed containers.

@@ -209,9 +209,27 @@ function agentRunning(): boolean {
   }
 }
 
+/**
+ * Status written in a .done file. Windows PowerShell 5.1 writes UTF-8 with a
+ * byte order mark, so strip it. Anything unrecognised counts as failed: a job
+ * is only reported completed when the agent says so.
+ */
+function readDoneStatus(file: string): 'completed' | 'failed' | 'cancelled' {
+  const raw = fs
+    .readFileSync(file, 'utf-8')
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+  return raw === 'completed' || raw === 'cancelled' ? raw : 'failed'
+}
+
 /** Detect sentinel files and return the most-advanced status. */
 function liveStatus(jobId: number | bigint): string | null {
-  if (fs.existsSync(jobFilePath(jobId, '.done'))) return 'completed'
+  try {
+    return readDoneStatus(jobFilePath(jobId, '.done'))
+  } catch {
+    /* no .done yet */
+  }
   if (fs.existsSync(jobFilePath(jobId, '.failed'))) return 'failed'
   if (fs.existsSync(jobFilePath(jobId, '.cancel'))) return 'cancelled'
   if (fs.existsSync(jobFilePath(jobId, '.running'))) return 'running'
@@ -226,8 +244,7 @@ function liveStatus(jobId: number | bigint): string | null {
  */
 function streamTerminalStatus(jobId: number | bigint): string | null {
   try {
-    const raw = fs.readFileSync(jobFilePath(jobId, '.done'), 'utf-8').trim()
-    return ['completed', 'failed', 'cancelled'].includes(raw) ? raw : 'completed'
+    return readDoneStatus(jobFilePath(jobId, '.done'))
   } catch {
     /* no .done yet */
   }
@@ -675,12 +692,11 @@ async function processDoneFile(doneFile: string, log: FastifyInstance['log']): P
   }
 
   // Read terminal status from done file contents
-  let terminalStatus = 'completed'
+  let terminalStatus: string = 'failed'
   try {
-    const raw = fs.readFileSync(doneFile, 'utf-8').trim()
-    if (['completed', 'failed', 'cancelled'].includes(raw)) terminalStatus = raw
+    terminalStatus = readDoneStatus(doneFile)
   } catch {
-    /* use default */
+    /* unreadable: failed */
   }
 
   // Fetch job record
@@ -739,11 +755,10 @@ async function processDoneFile(doneFile: string, log: FastifyInstance['log']): P
 
   // Update DB
   try {
-    await pool.execute('UPDATE eval_stig_job SET status = ?, importedCount = ? WHERE jobId = ?', [
-      terminalStatus,
-      importedCount,
-      jobId
-    ])
+    await pool.execute(
+      'UPDATE eval_stig_job SET status = ?, importedCount = ?, errorMsg = COALESCE(errorMsg, ?) WHERE jobId = ?',
+      [terminalStatus, importedCount, terminalStatus === 'failed' ? 'Scan failed: see the job log' : null, jobId]
+    )
     log.info(`[eval-stig-monitor] job ${jobId} → ${terminalStatus}, imported ${importedCount} files`)
   } catch (err) {
     log.error({ err }, `[eval-stig-monitor] DB update failed for job ${jobId}`)
