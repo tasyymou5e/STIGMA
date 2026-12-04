@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, computed } from 'vue'
+import { onMounted, onBeforeUnmount, ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
@@ -140,6 +140,68 @@ const catChartOpts = {
 function openGrafana() {
   window.open('/grafana/d/eric-overview/stigma-engine-overview', '_blank', 'noopener')
 }
+
+// ── Grafana sign-on ──────────────────────────────────────────────────────────
+// Grafana signs in through the same Keycloak realm as the web UI. Before showing
+// the embedded panels, make sure a Grafana session exists: if not, load Grafana's
+// login page in a hidden iframe, which completes the Keycloak sign-on silently.
+// Doing this once avoids three panels racing through the sign-on at the same time.
+const GRAFANA_DASHBOARD = '/grafana/d/eric-overview/stigma-engine-overview'
+const grafanaPanels = [
+  { id: 1, title: 'Review Count' },
+  { id: 3, title: 'HTTP Request Rate' },
+  { id: 5, title: 'Node.js Memory' }
+]
+function panelSrc(id: number) {
+  return `${GRAFANA_DASHBOARD}?orgId=1&panelId=${id}&theme=dark&kiosk=tv`
+}
+
+const grafanaState = ref<'checking' | 'signing-in' | 'ready' | 'failed'>('checking')
+const grafanaLoginSrc = ref('')
+let grafanaTimer: ReturnType<typeof setTimeout> | undefined
+
+async function grafanaSignedIn(): Promise<boolean> {
+  try {
+    const res = await fetch('/grafana/api/user', { credentials: 'same-origin', cache: 'no-store' })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+async function ensureGrafanaSession() {
+  grafanaState.value = 'checking'
+  if (await grafanaSignedIn()) {
+    grafanaState.value = 'ready'
+    return
+  }
+  grafanaState.value = 'signing-in'
+  grafanaLoginSrc.value = `/grafana/login?t=${Date.now()}`
+  clearTimeout(grafanaTimer)
+  grafanaTimer = setTimeout(() => {
+    if (grafanaState.value === 'signing-in') {
+      grafanaState.value = 'failed'
+      grafanaLoginSrc.value = ''
+    }
+  }, 15000)
+}
+
+// Each page load in the hidden iframe (Grafana, Keycloak, back to Grafana): check again.
+async function onGrafanaLoginFrameLoad() {
+  if (grafanaState.value !== 'signing-in') return
+  if (await grafanaSignedIn()) {
+    clearTimeout(grafanaTimer)
+    grafanaState.value = 'ready'
+    grafanaLoginSrc.value = ''
+  }
+}
+
+function signInToGrafana() {
+  window.open('/grafana/', '_blank', 'noopener')
+}
+
+onMounted(ensureGrafanaSession)
+onBeforeUnmount(() => clearTimeout(grafanaTimer))
 
 const exportingMetaPoam = ref(false)
 async function downloadMetaPoam() {
@@ -348,39 +410,29 @@ function complianceClass(pct: number): string {
       <!-- Grafana embedded panels -->
       <h3 class="charts-title" style="margin-top: 1.5rem">System Monitoring</h3>
       <div class="grafana-panels">
-        <Card class="chart-card">
-          <template #title>Review Count</template>
-          <template #content>
-            <iframe
-              src="/grafana/d/eric-overview/stigma-engine-overview?orgId=1&panelId=1&theme=dark&kiosk=tv"
-              class="grafana-iframe"
-              frameborder="0"
-              title="Review Count"
-            />
-          </template>
-        </Card>
-        <Card class="chart-card">
-          <template #title>HTTP Request Rate</template>
-          <template #content>
-            <iframe
-              src="/grafana/d/eric-overview/stigma-engine-overview?orgId=1&panelId=3&theme=dark&kiosk=tv"
-              class="grafana-iframe"
-              frameborder="0"
-              title="HTTP Request Rate"
-            />
-          </template>
-        </Card>
-        <Card class="chart-card">
-          <template #title>Node.js Memory</template>
-          <template #content>
-            <iframe
-              src="/grafana/d/eric-overview/stigma-engine-overview?orgId=1&panelId=5&theme=dark&kiosk=tv"
-              class="grafana-iframe"
-              frameborder="0"
-              title="Node.js Memory"
-            />
-          </template>
-        </Card>
+        <template v-if="grafanaState === 'ready'">
+          <Card v-for="p in grafanaPanels" :key="p.id" class="chart-card">
+            <template #title>{{ p.title }}</template>
+            <template #content>
+              <iframe :src="panelSrc(p.id)" class="grafana-iframe" frameborder="0" :title="p.title" />
+            </template>
+          </Card>
+        </template>
+        <div v-else-if="grafanaState === 'failed'" class="grafana-status">
+          <span>Could not sign in to Grafana automatically.</span>
+          <Button label="Sign in to Grafana" icon="pi pi-sign-in" size="small" @click="signInToGrafana" />
+          <Button label="Try again" icon="pi pi-refresh" size="small" text @click="ensureGrafanaSession" />
+        </div>
+        <div v-else class="grafana-status"><i class="pi pi-spin pi-spinner" /> Signing in to Grafana…</div>
+        <iframe
+          v-if="grafanaLoginSrc"
+          :src="grafanaLoginSrc"
+          class="grafana-login-frame"
+          title="Grafana sign-in"
+          aria-hidden="true"
+          tabindex="-1"
+          @load="onGrafanaLoginFrameLoad"
+        />
         <div class="grafana-full-link">
           <Button
             label="Open Full Monitoring Dashboard"
@@ -736,6 +788,22 @@ function complianceClass(pct: number): string {
   height: 200px;
   border-radius: 4px;
   background: #111;
+}
+.grafana-status {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 1rem;
+  color: var(--p-text-muted-color);
+}
+.grafana-login-frame {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 .grafana-full-link {
   display: flex;
