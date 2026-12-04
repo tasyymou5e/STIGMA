@@ -1,0 +1,6 @@
+# Keep LF everywhere: shell scripts are mounted into Linux containers.
+* text=auto eol=lf
+*.exe binary
+*.zip binary
+*.png binary
+*.ico binary
