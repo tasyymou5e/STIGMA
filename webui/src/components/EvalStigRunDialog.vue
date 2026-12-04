@@ -150,12 +150,22 @@ async function loadStigs() {
       headers: await authHeaders()
     })
     if (res.ok) {
-      const data: string[] = await res.json()
-      availableStigs.value = data.map((s) => ({
-        label: s,
-        value: s,
-        group: stigGroupFor(s)
-      }))
+      // The engine returns { groups: { Windows: ['Win11', ...], ... } }; older builds sent a flat list.
+      const data = (await res.json()) as { groups?: Record<string, string[]> } | string[]
+      if (Array.isArray(data)) {
+        availableStigs.value = data.map((s) => ({ label: s, value: s, group: stigGroupFor(s) }))
+      } else {
+        availableStigs.value = Object.entries(data.groups ?? {}).flatMap(([group, names]) =>
+          names.map((s) => ({ label: s, value: s, group: stigGroups.includes(group) ? group : 'Other' }))
+        )
+      }
+    } else {
+      toast.add({
+        severity: 'warn',
+        summary: 'Could not load the STIG list',
+        detail: `HTTP ${res.status}. You can still scan with all STIGs.`,
+        life: 5000
+      })
     }
   } finally {
     stigsLoading.value = false
@@ -205,7 +215,8 @@ async function launch() {
     const body = {
       collectionId: selectedCollection.value.collectionId,
       targetHosts: buildTargetHosts(),
-      selectedStigs: allStigs.value ? null : selectedStigs.value,
+      // Omitted means all STIGs.
+      selectedStigs: allStigs.value ? undefined : selectedStigs.value,
       outputPath: outputPath.value,
       credential: username.value && password.value ? { username: username.value, password: password.value } : undefined,
       vdiMode: vdiMode.value,
@@ -224,8 +235,19 @@ async function launch() {
       body: JSON.stringify(body)
     })
     if (!res.ok) {
-      const errData = await res.json().catch(() => ({}))
-      throw new Error(String((errData as Record<string, unknown>).error ?? `HTTP ${res.status}`))
+      const errData = (await res.json().catch(() => ({}))) as {
+        error?: string
+        message?: string
+        detail?: { formErrors?: string[]; fieldErrors?: Record<string, string[]> }
+      }
+      // Show which fields the engine rejected (for example an asset name that is not a host name).
+      const fieldMsgs = Object.entries(errData.detail?.fieldErrors ?? {}).map(([f, m]) => `${f}: ${m.join(', ')}`)
+      const parts = [
+        errData.error ?? errData.message ?? `HTTP ${res.status}`,
+        ...(errData.detail?.formErrors ?? []),
+        ...fieldMsgs
+      ]
+      throw new Error(parts.join(' — '))
     }
     const newJob = (await res.json()) as { jobId: number }
     emit('launched', newJob.jobId)
