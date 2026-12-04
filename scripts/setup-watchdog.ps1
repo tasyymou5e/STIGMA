@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Installs the STIGMA Engine watchdog as a Windows Scheduled Task.
@@ -16,7 +16,7 @@
 $TaskName   = 'STIGMA-Engine-Watchdog'
 $ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Watchdog   = Join-Path $ScriptDir 'watchdog.ps1'
-$pwsh       = (Get-Command pwsh -ErrorAction SilentlyContinue)?.Source
+$pwsh       = (Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
 if (-not $pwsh) { $pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe' }
 
 if (-not (Test-Path $Watchdog)) {

@@ -1,4 +1,5 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
+# Runs in PowerShell 7 (pwsh); relaunches itself there when started from 5.1.
 <#
 .SYNOPSIS
     STIGMA EvalStig Agent — background worker that processes Evaluate-STIG job files.
@@ -23,6 +24,25 @@ param(
     [int]$CancelCheckSeconds  = 30,
     [int]$MaxAgentLogLines    = 10000
 )
+
+# ── Run under PowerShell 7 ────────────────────────────────────────────────────
+# Started from Windows PowerShell 5.1? Relaunch this script in pwsh (7+) in the
+# same window, with the same parameters, and exit when it does.
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    $pwsh7 = Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+    if (-not $pwsh7 -and (Test-Path 'C:\Program Files\PowerShell\7\pwsh.exe')) {
+        $pwsh7 = 'C:\Program Files\PowerShell\7\pwsh.exe'
+    }
+    if ($pwsh7) {
+        Write-Host "Relaunching in PowerShell 7: $pwsh7"
+        & $pwsh7 -NoProfile -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path `
+            -PollIntervalSeconds $PollIntervalSeconds `
+            -CancelCheckSeconds $CancelCheckSeconds `
+            -MaxAgentLogLines $MaxAgentLogLines
+        exit $LASTEXITCODE
+    }
+    Write-Warning 'PowerShell 7 (pwsh) not found; running in Windows PowerShell 5.1. Install it with: winget install Microsoft.PowerShell'
+}
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'SilentlyContinue'
@@ -203,13 +223,15 @@ function Invoke-Job {
 
     # Configure WSMan client settings for this session so Evaluate-STIG
     # inherits HTTPS/port when it creates PSSession objects internally.
+    # New-PSSessionOption has no -Port parameter: the port is set through the
+    # New-PSSession / Invoke-Command defaults below.
+    $sessionOpts = $null
     if ($winrmUseSSL) {
         try {
             # Trust all HTTPS targets (lab/domain certs without a trusted CA)
             $sessionOpts = New-PSSessionOption -SkipCACheck:$winrmSkipCertCheck `
                                                -SkipCNCheck:$winrmSkipCertCheck `
-                                               -SkipRevocationCheck:$winrmSkipCertCheck `
-                                               -Port $winrmPort
+                                               -SkipRevocationCheck:$winrmSkipCertCheck
             # Set as the default so child calls inherit the options
             $PSDefaultParameterValues['New-PSSession:SessionOption'] = $sessionOpts
             $PSDefaultParameterValues['Invoke-Command:SessionOption'] = $sessionOpts
@@ -224,7 +246,7 @@ function Invoke-Job {
     } else {
         # HTTP (unencrypted) — only for isolated lab networks
         try {
-            $sessionOpts = New-PSSessionOption -Port $winrmPort
+            $sessionOpts = New-PSSessionOption
             $PSDefaultParameterValues['New-PSSession:SessionOption'] = $sessionOpts
             $PSDefaultParameterValues['Invoke-Command:SessionOption'] = $sessionOpts
             $PSDefaultParameterValues['New-PSSession:Port']           = $winrmPort
@@ -244,9 +266,13 @@ function Invoke-Job {
         if ([string]$_ -match $hostPattern -or $_ -eq '.') { $true }
         else { Write-JobLog $logFile WARN "Skipping invalid target host value"; $false }
     })
-    $localAliases   = @('localhost', '127.0.0.1', '.')
-    $remoteHosts    = $targetHosts | Where-Object { $_ -notin $localAliases }
-    $localHosts     = $targetHosts | Where-Object { $_ -in  $localAliases }
+    # This machine under any of its names is scanned locally (no WinRM).
+    $localAliases   = @('localhost', '127.0.0.1', '.', 'local', $env:COMPUTERNAME)
+    try { $localAliases += [System.Net.Dns]::GetHostEntry($env:COMPUTERNAME).HostName } catch {}
+    # @() keeps these arrays when one host matches: Windows PowerShell 5.1 under
+    # strict mode throws on .Count of a single string.
+    $remoteHosts    = @($targetHosts | Where-Object { $_ -notin $localAliases })
+    $localHosts     = @($targetHosts | Where-Object { $_ -in  $localAliases })
 
     foreach ($h in $localHosts) {
         Write-JobLog $logFile INFO "Target '$h' is local — no PSSession needed"
@@ -347,26 +373,30 @@ function Invoke-Job {
     # Fall back to -ComputerName if -PSSession is not supported.
     $invokeArgs = @()
 
-    # Determine how to pass targets: PSSession (preferred) or ComputerName
-    $evalStigCmd     = Get-Command $InvokeSTIG -ErrorAction SilentlyContinue
-    $supportsSessions = $evalStigCmd -and
-                        ($evalStigCmd.Parameters.ContainsKey('PSSession') -or
-                         $evalStigCmd.Parameters.ContainsKey('Session'))
-    $sessionParamName = if ($evalStigCmd -and $evalStigCmd.Parameters.ContainsKey('PSSession')) { 'PSSession' } else { 'Session' }
-
-    if ($establishedSessions.Count -gt 0 -and $supportsSessions) {
-        # Export session connection info so the child wrapper process can reconnect.
-        # PSSession objects live in the parent process; the child gets ComputerName +
-        # port/SSL/cred so it can call New-PSSession and pass (Get-PSSession) directly.
+    # Auxiliary\Invoke-EvaluateSTIG.ps1 scans this machine only (no -ComputerName).
+    # Remote targets go straight to Evaluate-STIG.ps1, which takes -ComputerName.
+    $scanScript = $InvokeSTIG
+    if ($remoteHosts.Count -gt 0) {
+        $invokeCmd = Get-Command $InvokeSTIG -ErrorAction SilentlyContinue
+        if (-not ($invokeCmd -and $invokeCmd.Parameters.ContainsKey('ComputerName'))) {
+            $evalStigScript = Join-Path (Split-Path (Split-Path $InvokeSTIG -Parent) -Parent) 'Evaluate-STIG\Evaluate-STIG.ps1'
+            if (Test-Path $evalStigScript) {
+                $scanScript = $evalStigScript
+                Write-JobLog $logFile INFO "Remote targets: using $evalStigScript"
+            } else {
+                Write-JobLog $logFile ERROR "Remote targets need Evaluate-STIG.ps1 (not found at $evalStigScript)"
+            }
+        }
+        $computers = @($remoteHosts)
+        # Local targets in a mixed job are scanned by name along with the others.
+        if ($localHosts.Count -gt 0) { $computers += $env:COMPUTERNAME }
         $invokeArgs += '-ComputerName'
-        $invokeArgs += ($remoteHosts -join ',')
-        Write-JobLog $logFile INFO "Sessions pre-validated; child wrapper will reconnect via -ComputerName with inherited PSDefaultParameterValues"
-        # $PSDefaultParameterValues already set above — child inherits port/SSL via env
-    } elseif ($targetHosts.Count -gt 0) {
-        # ComputerName fallback — $PSDefaultParameterValues injects port/SSL/options
-        $invokeArgs += '-ComputerName'
-        $invokeArgs += ($targetHosts -join ',')
-        Write-JobLog $logFile INFO "Using -ComputerName with PSDefaultParameterValues (port=$winrmPort, ssl=$winrmUseSSL)"
+        $invokeArgs += ($computers -join ',')
+        Write-JobLog $logFile INFO "Targets: $($computers -join ', ') (WinRM port=$winrmPort, ssl=$winrmUseSSL)"
+    } elseif ($localHosts.Count -gt 0) {
+        Write-JobLog $logFile INFO "Target is this machine ($env:COMPUTERNAME): local scan"
+    } else {
+        Write-JobLog $logFile ERROR 'No valid target hosts in the job'
     }
 
     if ($outputPath)     { $invokeArgs += '-OutputPath';     $invokeArgs += $outputPath     }
@@ -395,14 +425,26 @@ function Invoke-Job {
         }
     }
 
-    Write-JobLog $logFile INFO "Invoke-EvaluateSTIG args: $($invokeArgs -join ' ')"
+    # Pass only parameters the chosen script accepts.
+    $scanCmd = Get-Command $scanScript -ErrorAction SilentlyContinue
+    if ($scanCmd) {
+        $filtered = @()
+        for ($i = 0; $i -lt $invokeArgs.Count; $i += 2) {
+            $name = ([string]$invokeArgs[$i]).TrimStart('-')
+            if ($scanCmd.Parameters.ContainsKey($name)) { $filtered += $invokeArgs[$i]; $filtered += $invokeArgs[$i + 1] }
+            else { Write-JobLog $logFile WARN "$(Split-Path $scanScript -Leaf) has no -$name parameter: not passed" }
+        }
+        $invokeArgs = $filtered
+    }
+
+    Write-JobLog $logFile INFO "$(Split-Path $scanScript -Leaf) args: $($invokeArgs -join ' ')"
     Write-JobLog $logFile SCAN "=== Scan starting ==="
     Write-AgentLog SCAN "Job $($JobFile.BaseName) — scan starting (outputPath=$outputPath)"
 
     # ── Launch scan process ────────────────────────────────────────────────────
     # We use a child script block written to a temp .ps1 so we can capture
     # full transcript output into the .log file while monitoring for .cancel.
-    $pwsh = (Get-Command pwsh -ErrorAction SilentlyContinue)?.Source
+    $pwsh = (Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
     if (-not $pwsh) { $pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe' }
 
     # Build a wrapper script that starts a transcript, calls Invoke-EvaluateSTIG,
@@ -418,7 +460,7 @@ function Invoke-Job {
             $pdpLines += "`$PSDefaultParameterValues['$k'] = `$$($v.ToString().ToLower())"
         } elseif ($v -is [int] -or $v -is [long]) {
             $pdpLines += "`$PSDefaultParameterValues['$k'] = $v"
-        } elseif ($v -is [Microsoft.PowerShell.Commands.PSSessionOption]) {
+        } elseif ($v -is [System.Management.Automation.Remoting.PSSessionOption]) {
             # Reconstruct session option — pass key flags only
             $sc = $v.SkipCACheck.ToString().ToLower()
             $cn = $v.SkipCNCheck.ToString().ToLower()
@@ -460,10 +502,12 @@ function Invoke-Job {
         $out
     }) -join ' '
     $logFileLiteral    = ConvertTo-PSLiteral $logFile
-    $invokeStigLiteral = ConvertTo-PSLiteral $InvokeSTIG
+    $invokeStigLiteral = ConvertTo-PSLiteral $scanScript
 
+    # Strict mode is off here: it is inherited by the scripts this calls, and
+    # Evaluate-STIG reads unset variables (e.g. `$ComputerName in its DynamicParam).
     $wrapperContent = @"
-Set-StrictMode -Version Latest
+Set-StrictMode -Off
 `$ErrorActionPreference = 'Continue'
 
 # Restore WinRM PSDefaultParameterValues in this child process
@@ -489,16 +533,22 @@ if (`$_remoteHosts.Count -gt 0 -and `$_remoteHosts[0] -ne '') {
 }
 
 Start-Transcript -Path $logFileLiteral -Append -Force | Out-Null
+# A script that ends with 'exit N' only sets `$LASTEXITCODE here; pass it on
+# so the agent sees the failure.
+`$_scanExit = 0
 try {
+    `$global:LASTEXITCODE = 0
     & $invokeStigLiteral $argLine
+    if (`$LASTEXITCODE) { `$_scanExit = [int]`$LASTEXITCODE }
 } catch {
     Write-Error `$_.Exception.Message
-    exit 1
+    `$_scanExit = 1
 } finally {
     # Clean up sessions before transcript ends
     Get-PSSession | Remove-PSSession -ErrorAction SilentlyContinue
     Stop-Transcript | Out-Null
 }
+exit `$_scanExit
 "@
 
     $wrapperScript = [System.IO.Path]::GetTempFileName() -replace '\.tmp$', '.ps1'
@@ -518,6 +568,8 @@ try {
     $scanStart = Get-Date
     try {
         $proc = Start-Process @procArgs
+        # Without an open handle, ExitCode can read as empty after the process exits.
+        $null = $proc.Handle
     } catch {
         Write-JobLog $logFile ERROR "Failed to start scan process: $_"
         Write-AgentLog ERROR "Failed to start process for $($JobFile.BaseName): $_"
@@ -597,6 +649,10 @@ try {
         $fileCount = Copy-StigOutputFiles -OutputPath $searchPath -Since $scanStart -DestDir $resultDir -FilesJsonPath $filesFile
         Write-JobLog $logFile INFO "Output files copied for import: $fileCount (from $searchPath)"
         Write-AgentLog INFO "Job $($JobFile.BaseName) — $fileCount output file(s) copied to $resultDir"
+        if (-not $fileCount) {
+            $finalStatus = 'failed'
+            Write-JobLog $logFile ERROR "=== Scan produced no checklist files: marked failed ==="
+        }
     }
 
     Set-Content -Path $doneFile -Value $finalStatus -Encoding UTF8

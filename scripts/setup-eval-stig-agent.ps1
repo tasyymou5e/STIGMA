@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Installs the STIGMA EvalStig Agent as a Windows Scheduled Task.
 
@@ -23,7 +23,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AgentScript = Join-Path $ScriptDir 'eval-stig-agent.ps1'
 $LogFile     = Join-Path $ScriptDir 'eval-stig-agent.log'
 
-$pwsh = (Get-Command pwsh -ErrorAction SilentlyContinue)?.Source
+$pwsh = (Get-Command pwsh -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
 if (-not $pwsh) { $pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe' }
 
 if (-not (Test-Path $AgentScript)) {
