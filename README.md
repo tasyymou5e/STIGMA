@@ -156,7 +156,8 @@ Clone https://github.com/tasyymou5e/STIGMA.git into a new folder called STIGMA a
    Do not print the passwords it generates.
 4. Run: docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
 5. Wait until "docker compose -f docker-compose.prod.yml ps" shows the engine, keycloak and
-   webui containers running and healthy (the first build takes a few minutes). If a container
+   webui containers running (only the two databases report "healthy"; the first build takes a
+   few minutes). If a container
    exits, show me its logs ("docker compose -f docker-compose.prod.yml logs <service>") and fix the cause.
 6. Check that https://localhost answers (curl -k -I https://localhost).
 7. Tell me it is running at https://localhost, that the user is "admin", and that the password
