@@ -199,4 +199,4 @@ In my STIGMA folder, run "git pull", then rebuild and restart it with
 
 ## License
 
-PolyForm Strict License 1.0.0 See [LICENSE](LICENSE).
+[PolyForm Strict License 1.0.0](https://polyformproject.org/licenses/strict/1.0.0). See [LICENSE](LICENSE).
