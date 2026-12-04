@@ -1,0 +1,8 @@
+# Keep the build context small and free of data and secrets.
+node_modules
+dist
+engine-mysql-data
+test
+.env
+.env.*
+*.log
