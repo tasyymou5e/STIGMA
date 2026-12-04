@@ -97,6 +97,24 @@ describe('CKL parser', () => {
     const p = parseChecklist(CKL.replace('WIN11-TEST', '0042'))
     expect(p.hostName).toBe('0042')
   })
+
+  it('parses checklists with more than 1000 escaped characters', () => {
+    // Evaluate-STIG finding details often hold thousands of &lt; / &gt; / &amp;.
+    const details = '&lt;key&gt; = &quot;1&quot; &amp;&amp; '.repeat(1500)
+    const p = parseChecklist(
+      CKL.replace('<FINDING_DETAILS>x</FINDING_DETAILS>', `<FINDING_DETAILS>${details}</FINDING_DETAILS>`)
+    )
+    expect(p.reviews).toHaveLength(2)
+    expect(p.reviews[0].detail.startsWith('<key> = "1" && ')).toBe(true)
+  })
+
+  it('refuses documents that declare entities', () => {
+    const bomb = CKL.replace(
+      '<?xml version="1.0"?>',
+      '<?xml version="1.0"?><!DOCTYPE CHECKLIST [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;">]>'
+    )
+    expect(() => parseChecklist(bomb)).toThrow(/declare entities/)
+  })
 })
 
 describe('CKLB parser', () => {
@@ -117,5 +135,11 @@ describe('XCCDF parser', () => {
     expect(p.reviews).toHaveLength(2)
     expect(p.reviews[0]).toMatchObject({ ruleId: 'SV-1r1_rule', severity: 'high', result: 'fail' })
     expect(p.reviews[1]).toMatchObject({ severity: 'medium', result: 'pass' })
+  })
+
+  it('parses results with more than 1000 escaped characters', () => {
+    const title = '&lt;b&gt;'.repeat(1200)
+    const p = parseChecklist(XCCDF.replace('<title>High rule</title>', `<title>${title}</title>`))
+    expect(p.reviews).toHaveLength(2)
   })
 })

@@ -1,9 +1,11 @@
 // XCCDF (SCAP results) parser -> ParsedChecklist.
 // Handles the common SCC/OpenSCAP TestResult shape with <rule-result> entries.
 import { XMLParser } from 'fast-xml-parser'
+import { assertNoEntityDeclarations, xmlEntityOptions } from './xmlSafety.js'
 import { normalizeSeverity, type NormalizedReview, type ParsedChecklist, type ReviewResult } from '../types.js'
 
 const parser = new XMLParser({
+  ...xmlEntityOptions,
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
   removeNSPrefix: true,
@@ -33,6 +35,7 @@ function mapResult(result: string): ReviewResult {
 }
 
 export function parseXccdf(xml: string): ParsedChecklist {
+  assertNoEntityDeclarations(xml)
   const doc = parser.parse(xml)
   const bench = doc?.Benchmark
   const testResult = bench?.TestResult ?? doc?.TestResult
