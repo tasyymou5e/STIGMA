@@ -69,6 +69,7 @@ const CreateJobBody = z.object({
   selectedStigs: z
     .array(z.string().refine((s) => ALL_STIGS.has(s), 'unknown STIG'))
     .max(100)
+    .nullable() // null or omitted: all STIGs
     .optional(),
   outputPath: z
     .string()
@@ -116,6 +117,23 @@ const StartAgentBody = z.object({
 
 function jobFilePath(jobId: number | bigint, ext = '.json'): string {
   return path.join(JOBS_DIR, `${jobId}${ext}`)
+}
+
+const JOB_FILE_EXTS = ['.json', '.cancel', '.done', '.failed', '.running', '.imported', '.log']
+
+/**
+ * Moves files left in JOBS_DIR by an earlier job with the same id (after the
+ * database was reset, ids start again at 1) into JOBS_DIR/stale/. Otherwise an
+ * old .cancel or .done would mark the new job cancelled or finished at once.
+ */
+function archiveStaleJobFiles(jobId: number | bigint, log: { warn: (obj: object, msg: string) => void }): void {
+  const leftovers = JOB_FILE_EXTS.map((ext) => jobFilePath(jobId, ext)).concat(path.join(JOBS_DIR, String(jobId)))
+  const present = leftovers.filter((p) => fs.existsSync(p))
+  if (present.length === 0) return
+  const dest = path.join(JOBS_DIR, 'stale', `${jobId}-${new Date().toISOString().replace(/[:.]/g, '-')}`)
+  fs.mkdirSync(dest, { recursive: true })
+  for (const p of present) fs.renameSync(p, path.join(dest, path.basename(p)))
+  log.warn({ jobId, files: present.map((p) => path.basename(p)) }, `[eval-stig] moved leftover job files to ${dest}`)
 }
 
 /**
@@ -336,6 +354,7 @@ export async function registerEvalStigRoutes(app: FastifyInstance): Promise<void
         if (!jobsDirExists()) {
           fs.mkdirSync(JOBS_DIR, { recursive: true })
         }
+        archiveStaleJobFiles(jobId, app.log)
         const filePath = jobFilePath(jobId)
         fs.writeFileSync(filePath, JSON.stringify(jobObj, null, 2), { encoding: 'utf-8', mode: 0o600 })
         await pool.execute('UPDATE eval_stig_job SET jobFile = ? WHERE jobId = ?', [filePath, jobId])
