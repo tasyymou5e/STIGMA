@@ -1,8 +1,10 @@
 // CKL (STIG Viewer 2 / Evaluate-STIG XML) parser -> ParsedChecklist.
 import { XMLParser } from 'fast-xml-parser'
+import { assertNoEntityDeclarations, xmlEntityOptions } from './xmlSafety.js'
 import { normalizeSeverity, type NormalizedReview, type ParsedChecklist, type ReviewResult } from '../types.js'
 
 const parser = new XMLParser({
+  ...xmlEntityOptions,
   ignoreAttributes: true,
   trimValues: true,
   // Keep every value as text: HOST_NAME "0042" must not become the number 42
@@ -44,6 +46,7 @@ function stigDataMap(stigData: Array<{ VULN_ATTRIBUTE?: string; ATTRIBUTE_DATA?:
 }
 
 export function parseCkl(xml: string): ParsedChecklist {
+  assertNoEntityDeclarations(xml)
   const doc = parser.parse(xml)
   const checklist = doc?.CHECKLIST
   if (!checklist) throw new Error('Not a CKL document (missing CHECKLIST root)')
