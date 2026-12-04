@@ -41,7 +41,7 @@ cd STIGMA
 | Creates | What it is |
 |---|---|
 | `.env.prod` | Random passwords for every service (kept if it already exists) |
-| `secrets/*.txt` | The same passwords as Docker secrets |
+| `secrets/*.txt` | The same passwords as Docker secrets (plus the Grafana sign-on client secret) |
 | `prod/keycloak/stigman-realm.json` | The Keycloak realm, from `stigman-realm.json.example` |
 | `prod/certs/localhost.crt` / `.key` | A self-signed TLS certificate for `localhost` |
 
@@ -74,7 +74,7 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
 |---|---|
 | https://localhost | Web UI |
 | https://localhost/kc/admin | Keycloak admin (user `admin`, password `KC_ADMIN_PW`) |
-| https://localhost/grafana/ | Grafana (user `admin`, password `GRAFANA_ADMIN_PW`) |
+| https://localhost/grafana/ | Grafana (signs in with your STIGMA account; local `admin` / `GRAFANA_ADMIN_PW` at `/grafana/login?disableAutoLogin=true`) |
 | http://127.0.0.1:9090 | Prometheus (this machine only) |
 
 ## Using STIGMA
@@ -92,6 +92,23 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
    Evaluate-STIG.
 5. **Review** findings, record status and comments, and follow remediation in the
    Findings and Checklist views.
+
+### Grafana sign-on
+
+Grafana signs in through the same Keycloak realm as the web UI, so the monitoring
+panels on the Meta Dashboard show without a second login. Web UI admins get the
+Grafana Admin role; other users get Viewer. Grafana logins look like `admin@keycloak`.
+Signing out of the web UI does not end the Grafana session (sign out in Grafana too).
+
+Installs whose Keycloak was set up before this was added need the `grafana` client
+created once (the realm file is only imported on first start):
+
+```powershell
+git pull
+.\scripts\init-secrets.ps1          # adds GRAFANA_OAUTH_SECRET
+docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d
+.\scripts\enable-grafana-sso.ps1    # creates the client in the running Keycloak
+```
 
 ### Online library updates
 

@@ -845,6 +845,12 @@ docker exec stigma-prod-engine-db-1 mysqldump -u root -p&lt;ROOT_PW&gt; stigman_
               The Grafana dashboard is provisioned automatically from <code>monitoring/grafana/provisioning/</code> and
               sources all data from MySQL — not from Prometheus scraped metrics — so it reflects true database state.
             </p>
+            <p class="doc-note">
+              Grafana signs in with your STIGMA account (Keycloak single sign-on), so the panels on the Meta Dashboard
+              show without a separate login. Web UI admins get the Grafana Admin role, everyone else Viewer. The local
+              Grafana <code>admin</code> account still works at <code>/grafana/login?disableAutoLogin=true</code>.
+              Keycloak set up before sign-on was added needs <code>scripts/enable-grafana-sso.ps1</code> run once.
+            </p>
           </div>
         </TabPanel>
       </TabPanels>

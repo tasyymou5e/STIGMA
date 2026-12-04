@@ -8,7 +8,9 @@
        (Adds any missing keys to an existing .env.prod; never changes existing values.)
     2. Writes each credential to secrets/<name>.txt (Docker secrets).
     3. Creates prod/keycloak/stigman-realm.json from stigman-realm.json.example,
-       with the web UI "admin" user's password set to APP_USER_PW.
+       with the web UI "admin" user's password set to APP_USER_PW and the Grafana
+       sign-on client secret set to GRAFANA_OAUTH_SECRET. An existing realm file
+       without the Grafana client gets it added.
     4. Creates a self-signed TLS certificate for https://localhost in prod/certs/
        if none exists.
 
@@ -61,7 +63,7 @@ $IsWindowsPlatform = ($PSVersionTable.PSVersion.Major -lt 6) -or $IsWindows
 
 # ---- 1. .env.prod -------------------------------------------------------------
 # Keys that hold passwords; any that are missing get a random value.
-$PasswordKeys = 'KC_ADMIN_PW', 'APP_USER_PW', 'MYSQL_ROOT_PW', 'MYSQL_PW', 'KC_DB_PW', 'MYSQL_EXPORTER_PW', 'GRAFANA_ADMIN_PW'
+$PasswordKeys = 'KC_ADMIN_PW', 'APP_USER_PW', 'MYSQL_ROOT_PW', 'MYSQL_PW', 'KC_DB_PW', 'MYSQL_EXPORTER_PW', 'GRAFANA_ADMIN_PW', 'GRAFANA_OAUTH_SECRET'
 
 $EnvVars = [ordered]@{}
 if (Test-Path $EnvFile) {
@@ -112,6 +114,7 @@ $SecretMap = [ordered]@{
     'KC_DB_PW'          = 'kc_db_pw.txt'
     'MYSQL_EXPORTER_PW' = 'mysql_exporter_pw.txt'
     'GRAFANA_ADMIN_PW'  = 'grafana_admin_pw.txt'
+    'GRAFANA_OAUTH_SECRET' = 'grafana_oauth_secret.txt'
 }
 
 foreach ($envKey in $SecretMap.Keys) {
@@ -131,9 +134,22 @@ foreach ($envKey in $SecretMap.Keys) {
 $Realm        = Join-Path $RealmDir 'stigman-realm.json'
 $RealmExample = Join-Path $RealmDir 'stigman-realm.json.example'
 if (Test-Path $Realm) {
-    Write-Host "  Kept existing: prod/keycloak/stigman-realm.json"
+    # Realm files from before Grafana sign-on: add the "grafana" client from the example.
+    $realmObj = Get-Content $Realm -Raw | ConvertFrom-Json
+    $hasGrafana = @($realmObj.clients | Where-Object { $_.clientId -eq 'grafana' }).Count -gt 0
+    if (-not $hasGrafana -and (Test-Path $RealmExample)) {
+        $exampleObj = Get-Content $RealmExample -Raw | ConvertFrom-Json
+        $client = $exampleObj.clients | Where-Object { $_.clientId -eq 'grafana' } | Select-Object -First 1
+        $client.secret = $EnvVars['GRAFANA_OAUTH_SECRET']
+        $realmObj.clients = @($realmObj.clients) + $client
+        [System.IO.File]::WriteAllText($Realm, ($realmObj | ConvertTo-Json -Depth 100))
+        Set-OwnerOnly $Realm
+        Write-Host "  Added the Grafana sign-on client to prod/keycloak/stigman-realm.json"
+    } else {
+        Write-Host "  Kept existing: prod/keycloak/stigman-realm.json"
+    }
 } elseif (Test-Path $RealmExample) {
-    $json = (Get-Content $RealmExample -Raw).Replace('__APP_USER_PW__', $EnvVars['APP_USER_PW'])
+    $json = (Get-Content $RealmExample -Raw).Replace('__APP_USER_PW__', $EnvVars['APP_USER_PW']).Replace('__GRAFANA_OAUTH_SECRET__', $EnvVars['GRAFANA_OAUTH_SECRET'])
     [System.IO.File]::WriteAllText($Realm, $json)
     Set-OwnerOnly $Realm
     Write-Host "  Wrote: prod/keycloak/stigman-realm.json (web UI user 'admin', password = APP_USER_PW)"
@@ -171,3 +187,4 @@ Write-Host ''
 Write-Host 'Done. Next:'
 Write-Host '  .\scripts\stigma.ps1 start      (or: docker compose --env-file .env.prod -f docker-compose.prod.yml up --build -d)'
 Write-Host '  Open https://localhost and sign in as admin with APP_USER_PW from .env.prod.'
+Write-Host '  Keycloak already set up before Grafana sign-on was added? Run .\scripts\enable-grafana-sso.ps1 once.'

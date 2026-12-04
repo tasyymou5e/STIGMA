@@ -18,6 +18,8 @@ secrets:
     file: ./secrets/mysql_exporter_pw.txt
   grafana_admin_pw:
     file: ./secrets/grafana_admin_pw.txt
+  grafana_oauth_secret:
+    file: ./secrets/grafana_oauth_secret.txt
 
 services:
   # ---- Keycloak's own database (persistent) ----
@@ -182,6 +184,7 @@ services:
       - "127.0.0.1:3000:3000"
     secrets:
       - grafana_admin_pw
+      - grafana_oauth_secret
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_pw
@@ -189,10 +192,34 @@ services:
       GF_SERVER_ROOT_URL: https://localhost/grafana/
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
       GF_SERVER_DOMAIN: localhost
+      # Single sign-on with the STIGMA Keycloak realm (client "grafana"). Users who are
+      # signed in to the web UI are signed in to Grafana without a prompt, so the
+      # panels embedded on the Meta Dashboard show. Web UI admins get the Grafana
+      # Admin role, everyone else Viewer. The local "admin" login stays available at
+      # https://localhost/grafana/login?disableAutoLogin=true
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: STIGMA (Keycloak)
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: grafana
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET__FILE: /run/secrets/grafana_oauth_secret
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      # The browser goes to Keycloak through nginx; Grafana calls it directly.
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: https://localhost/kc/realms/stigman/protocol/openid-connect/auth
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: http://keycloak:8080/kc/realms/stigman/protocol/openid-connect/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: http://keycloak:8080/kc/realms/stigman/protocol/openid-connect/userinfo
+      # Grafana logins look like "admin@keycloak", so they never clash with the local
+      # Grafana "admin" account (Grafana refuses to create a user whose login exists).
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: "join('@', [preferred_username, 'keycloak'])"
+      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name || preferred_username
+      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: "email || join('', [preferred_username, '@stigma.local'])"
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: "contains(roles[*], 'admin') && 'Admin' || 'Viewer'"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GENERIC_OAUTH_SIGNOUT_REDIRECT_URL: https://localhost/kc/realms/stigman/protocol/openid-connect/logout?client_id=grafana&post_logout_redirect_uri=https%3A%2F%2Flocalhost%2Fgrafana%2Flogin
+      GF_AUTH_OAUTH_AUTO_LOGIN: "true"
       # Anonymous access lets anyone who can reach https://<host>/grafana/ view the
-      # dashboards without logging in. Off by default; the embedded panels on the
-      # Meta Dashboard need it (or a Grafana login). Set GRAFANA_ANONYMOUS=true in
-      # .env.prod only if every network that can reach nginx is trusted.
+      # dashboards without logging in. Off by default and not needed with the
+      # sign-on above. Set GRAFANA_ANONYMOUS=true in .env.prod only if every
+      # network that can reach nginx is trusted.
       GF_AUTH_ANONYMOUS_ENABLED: "${GRAFANA_ANONYMOUS:-false}"
       GF_AUTH_ANONYMOUS_ORG_NAME: Main Org.
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
@@ -201,7 +228,7 @@ services:
       GF_SECURITY_ALLOW_EMBEDDING: "true"
       GF_SECURITY_COOKIE_SAMESITE: none
       GF_SECURITY_COOKIE_SECURE: "true"
-      # Disable sign-up, keep admin login working
+      # No self sign-up form (Keycloak sign-on still creates accounts)
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_DEFAULT_THEME: dark
       # Auto-provision datasources and dashboards from mounted config
