@@ -1,6 +1,6 @@
 # STIGMA
 
-STIG scanner and remediator. STIGMA tracks DISA STIG compliance across your assets:
+STIG scanner and remediator. STIGMA tracks STIG compliance across your assets:
 import checklists and scan results, review findings, track remediation, and keep the
 STIG and CVE libraries up to date.
 
