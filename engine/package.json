@@ -23,7 +23,7 @@
     "@fastify/multipart": "^9.0.1",
     "exceljs": "^4.4.0",
     "fast-xml-parser": "^4.5.0",
-    "fastify": "^5.1.0",
+    "fastify": "^5.12.6",
     "jose": "^5.9.6",
     "jszip": "^3.10.1",
     "mysql2": "^3.11.4",
