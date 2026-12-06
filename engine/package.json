@@ -22,22 +22,31 @@
     "@fastify/cors": "^10.0.1",
     "@fastify/multipart": "^9.0.1",
     "exceljs": "^4.4.0",
-    "fast-xml-parser": "^4.5.0",
+    "fast-xml-parser": "^5.12.1",
     "fastify": "^5.12.8",
     "jose": "^5.9.6",
     "jszip": "^3.10.1",
     "mysql2": "^3.11.4",
-    "node-cron": "^3.0.3",
+    "node-cron": "^4.6.0",
     "prom-client": "^15.1.3",
-    "unzipper": "^0.10.14",
+    "unzipper": "^0.12.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.1",
-    "@types/node-cron": "^3.0.11",
     "prettier": "3.10.2",
     "tsx": "^4.19.2",
     "typescript": "~5.6.3",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "exceljs": {
+      "archiver": "^7.0.1",
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    },
+    "archiver-utils": {
+      "glob": "^14.0.6"
+    }
   }
 }

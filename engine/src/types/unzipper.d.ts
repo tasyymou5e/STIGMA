@@ -1,4 +1,4 @@
-// Minimal typings for the parts of unzipper 0.10 the library importer uses.
+// Minimal typings for the parts of unzipper (0.10–0.12) the library importer uses.
 declare module 'unzipper' {
   import type { Readable } from 'node:stream'
 
