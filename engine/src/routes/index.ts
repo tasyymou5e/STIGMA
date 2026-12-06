@@ -337,7 +337,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   }))
 
   // --- user web-preferences ---
-  const WebPreferencesBody = z.record(z.unknown())
+  const WebPreferencesBody = z.record(z.string(), z.unknown())
   app.patch('/user/web-preferences', { preHandler: [app.authenticate] }, async (req, reply) => {
     const prefs = WebPreferencesBody.parse(req.body)
     if (req.userId === 0) {
@@ -370,7 +370,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   const CollectionBody = z.object({
     name: z.string().min(1),
     description: z.string().optional(),
-    metadata: z.record(z.string()).optional()
+    metadata: z.record(z.string(), z.string()).optional()
   })
   app.post('/collections', { preHandler: [app.authenticate, requireScope(SCOPE_COLLECTION)] }, async (req, reply) => {
     const body = CollectionBody.parse(req.body)
@@ -382,8 +382,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   const CollectionPatchBody = z.object({
     name: z.string().min(1).optional(),
     description: z.string().nullable().optional(),
-    metadata: z.record(z.string()).nullable().optional(),
-    settings: z.record(z.unknown()).nullable().optional()
+    metadata: z.record(z.string(), z.string()).nullable().optional(),
+    settings: z.record(z.string(), z.unknown()).nullable().optional()
   })
   app.patch(
     '/collections/:id',
