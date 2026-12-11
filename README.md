@@ -197,6 +197,12 @@ In my STIGMA folder, run "git pull", then rebuild and restart it with
 - Production mode refuses to start with missing database passwords, insecure tokens
   or a wildcard CORS origin.
 
+## Need help with this in production?
+
+Built and maintained by **Eric Orr** at [WCC Group](https://wccgroup.net), an independent consultancy for VDI (Omnissa Horizon, Citrix, Azure Virtual Desktop), hybrid cloud, infrastructure and Zero Trust security.
+
+Want a second set of eyes on your environment, or help rolling this out? Get in touch at [wccgroup.net](https://wccgroup.net) or follow [WCC Group on LinkedIn](https://www.linkedin.com/company/wcc-group-llc/).
+
 ## License
 
 [PolyForm Strict License 1.0.0](https://polyformproject.org/licenses/strict/1.0.0). See [LICENSE](LICENSE).
